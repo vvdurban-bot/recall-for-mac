@@ -1,0 +1,158 @@
+# File: WhisperUI/requirements.txt
+# Path: WhisperUI/requirements.txt
+# Description: Python dependencies of the project
+
+flask==3.0.0
+
+# Whisper backends
+# faster-whisper (CTranslate2) — the main backend, 3-5x faster on GPU. WHISPER_BACKEND=faster (default).
+# openai-whisper — the reference fallback. WHISPER_BACKEND=openai.
+#
+# IMPORTANT: the pins below are a community-verified-stable combo for our stack
+# (torch 2.5.1+cu121 / cuDNN 9.1.0). Do NOT remove the upper bound!
+# faster-whisper 1.2.x + ctranslate2 4.7.x crashed the process natively
+# (exit 0xC0000409 / STATUS_STACK_BUFFER_OVERRUN) under sustained CUDA inference
+# on Windows — especially in live-preview, where hundreds of short transcribe() calls run in a row.
+# 1.1.1 + 4.6.0 — verified stable on this torch/cuDNN.
+# Ref: https://github.com/SYSTRAN/faster-whisper/issues/1293
+faster-whisper==1.1.1
+ctranslate2==4.6.0
+# PyAV 19.x breaks transcription with faster-whisper 1.1.1 (open() got an unexpected keyword 'metadata_errors').
+av<19
+openai-whisper==20231117
+
+# PyTorch — default (CPU). For CUDA 12.1 install manually:
+#   pip install torch==2.5.1+cu121 torchvision torchaudio==2.5.1+cu121 --index-url https://download.pytorch.org/whl/cu121
+torch
+torchvision
+torchaudio
+
+flask-cors==4.0.0
+werkzeug==3.0.1
+numpy
+python-dotenv>=1.0.0
+pytubefix>=10.11.0  # YouTube downloads (WEB client + botGuard PO-token)
+yt-dlp>=2026.8.19  # fallback downloader for videos YouTube cuts off without a PO-token
+yt-dlp>=2023.12.30
+psutil>=5.9.0  # For monitoring system resources
+pydub>=0.25.1  # For working with audio (splitting into chunks)
+
+# Phase 4.4: optional Claude post-processing (fixing punctuation, paragraphs).
+# Activated only when ANTHROPIC_API_KEY is present in .env.
+anthropic>=0.40.0
+
+# Phase 6: rate limiting per IP. Polish is always limited (protecting the wallet from
+# an accidental infinite loop), the other endpoints have soft limits.
+flask-limiter>=3.5.0
+
+# Phase 6.4: pytest for unit tests. Not required in production —
+# an optional dev dependency. Run: .venv/Scripts/python.exe -m pytest
+pytest>=8.0  # dev-only
+
+# Phase 9: WASAPI loopback recording (system audio + microphone).
+# A PyAudio fork with WASAPI loopback support on Windows. Wheels exist for
+# Python 3.8-3.12 ONLY for win32. On Linux/Mac the import would fail, so
+# we restrict the install via a platform marker. RECORDING_ENABLED autodetects
+# via try/except import — on non-Windows the feature is simply turned off,
+# the rest of the app keeps working.
+PyAudioWPatch>=0.2.12.6 ; sys_platform == "win32"
+
+# ADR-026: per-app system audio via WASAPI process loopback (in-process comtypes client in
+# app/services/recording/process_loopback.py) + audio-session enumeration. Versions as
+# measured by the spike (docs/specs/parallel-recordings-app-audio/spike.md).
+pycaw==20260927 ; sys_platform == "win32"
+comtypes==1.4.17 ; sys_platform == "win32"
+
+# Phase 10: speaker diarization via pyannote.audio.
+# Requires HF_TOKEN in .env and an accepted license for pyannote/speaker-diarization-3.1
+# and pyannote/segmentation-3.0 on Hugging Face. The first model download is ~1.5GB
+# into ~/.cache/torch/pyannote (cached afterwards). On an RTX 3090 ~0.05x realtime.
+#
+# Hard pins because of a chain of incompatibilities:
+# - pyannote 3.4.0 → breaks the hf_hub_download API
+# - pyannote 4.x → pulls torch 2.11 (no CUDA wheels at the time of v10)
+# - speechbrain 1.1.x → lazy import of k2_fsa breaks inspect.stack() when loading the model
+# - huggingface_hub 1.x → removed the use_auth_token= parameter
+pyannote.audio==3.3.2
+speechbrain==1.0.2
+huggingface_hub>=0.25,<1.0
+
+# Phase 10.11: DOCX export for diarized transcripts
+# (via app/blueprints/transcription.py format='docx').
+# Phase 16A: the same python-docx is reused for PARSING .docx
+# documents in document_parser.py (paragraphs + tables → markdown).
+python-docx>=1.0.0
+
+# Phase 16A: document upload (PDF). PyMuPDF (import fitz) — page-by-page text
+# extraction. A pure C dependency WITHOUT torch/transformers → does NOT touch the fragile
+# chain of pins (torch 2.5.1 / transformers<5 / hf_hub<1.0 / sentence-transformers
+# 3.4.1). Parsing .md/.txt/.docx works without it; PDF degrades gracefully if it is not installed.
+PyMuPDF>=1.24.0
+
+# Phase 16B: presentation parsing (.pptx) — slide text + speaker notes.
+# Pure Python (lxml), WITHOUT torch/transformers. Lazy guarded import — PPTX
+# degrades gracefully if not installed.
+python-pptx>=0.6.21
+
+# Phase 16C: spreadsheet parsing (.xlsx) — sheets → markdown tables. Pure Python,
+# WITHOUT torch/transformers. CSV is read by the built-in csv (no dependency). Lazy
+# guarded import — XLSX degrades gracefully if openpyxl is not installed.
+openpyxl>=3.1.0
+
+# Phase 16D: OCR for scanned PDFs and images. pytesseract — a thin wrapper over the
+# SYSTEM tesseract.exe (must be installed separately + the ukr/rus/eng language packs
+# in PATH), WITHOUT torch/transformers (unlike surya/docTR) → does not touch the pins.
+# Pillow — image loading. Lazy guarded: without tesseract OCR is simply
+# turned off (ocr_available()=False), the rest of parsing works.
+pytesseract>=0.3.10
+Pillow>=10.0.0
+
+# Phase 12.13: PDF export
+reportlab>=4.0.0
+
+# Phase 17: Telegram ingestion — listening to a real TG ACCOUNT (not a bot) over
+# MTProto. Telethon holds a single session (telegram.session) and delivers real-time
+# events + media downloads. A separate process telegram_listener.py (asyncio),
+# Flask talks to it over a localhost control API. Pure Python (no torch/
+# transformers) → does not touch the fragile chain of pins. Optional dependency: without it
+# the Telegram feature is simply turned off, the rest of the app works.
+telethon>=1.36.0
+# QR login in telegram_login.py (qrcode renders PNG; Pillow is already in deps below).
+qrcode>=7.0
+
+# Phase 13B: local embeddings for semantic RAG search of the archive (Meeting Memory).
+# Default model: intfloat/multilingual-e5-large (1024-dim, UA/RU, safetensors).
+# The first use pulls ~2.2GB into ~/.cache/huggingface. Runs on an RTX 3090.
+#
+# CRITICAL PINS — a chain of incompatibilities with our torch 2.5.1+cu121 (each verified):
+# 1. sentence-transformers 5.x → pulls torchcodec, whose native DLLs do NOT load
+#    on torch 2.5.1 (libtorchcodec_core*.dll FileNotFound) → the import fails. → 3.x.
+# 2. transformers 5.x → requires huggingface_hub>=1.0, which BREAKS the pyannote pin
+#    (hub 1.x removed use_auth_token=). We keep <5 → hub stays 0.36.x (<1.0).
+# 3. transformers>=4.56 blocks torch.load(.bin) on torch<2.6 (CVE-2025-32434).
+#    So EMBED_MODEL must have safetensors. bge-m3 has ONLY pytorch_model.bin →
+#    not suitable; e5-large has model.safetensors → OK. use_safetensors=True in the code.
+sentence-transformers==3.4.1
+transformers>=4.41,<5
+# production-rag-wave-b-04: the pair EMBED_MODEL=Qwen/Qwen3-Embedding-0.6B (switched
+# via .env, the code default stays e5-large) requires the Qwen3 architecture in
+# transformers — it appeared BEFORE the current lower pin >=4.41, so we do NOT bump the lower
+# bound here: at the time of this entry .venv already sits on transformers
+# 4.57.6/sentence-transformers 3.4.1, both sufficient to load the checkpoint
+# (verified by a real run — Implementation notes below). The same 1024-dim/safetensors
+# pin as for e5-large, so the chain of incompatibilities above is
+# not affected.
+# T6.4 (Wave 4): optional RAG chat rerank (app/services/reranker.py) — a CrossEncoder
+# from the SAME sentence-transformers package, a NEW dependency is NOT needed. Default
+# model BAAI/bge-reranker-v2-m3 (~2.3GB, HF): verified — it has ONLY model.safetensors
+# (no pytorch_model.bin), so it is compatible with the same pins above (torch 2.5.1 /
+# transformers<5). OFF by default (RECALL_RERANK_ENABLED) — the model is NOT pulled
+# until the flag is turned on and rerank has been called at least once (lazy, like e5-large).
+
+# MCP server (Phase 20) — local access of Claude to the RAG archive
+fastmcp>=3.3,<4
+
+# Gmail ingest: app passwords live in the OS credential store, never in the DB or .env
+keyring>=25.7
+# k6-calendar-ics: ICS parsing + recurrence expansion (EXDATE, RECURRENCE-ID); LGPL-3.0, pip dependency
+recurring-ical-events==3.8.2

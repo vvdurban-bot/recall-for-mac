@@ -1,0 +1,321 @@
+"""Settings-backed config write endpoints (REMEDIATION_PLAN Wave 3, T5.1 + T5.2).
+
+Two things a non-technical user must be able to do from Settings without
+editing ``.env`` by hand:
+
+  1. **T5.1** — paste an Anthropic API key. Unblocks polish/enrich/
+     summarize/RAG chat (everything that goes through ``app.services.text_polishing`` /
+     ``app.services.rag``, both read ``os.environ["ANTHROPIC_API_KEY"]``).
+  2. **T5.2** — turn the Co-pilot on/off. Replaces the old
+     developer instruction "add COPILOT_ENABLED=1 to .env and restart"
+     (``settings.js`` before this task).
+
+Both are written to ``.env`` via ``python-dotenv``'s ``set_key`` — it
+touches ONLY the named key (the rest of the file stays as is). This is NOT "write
+an arbitrary env variable": the endpoints are hard-pinned to TWO specific names
+(``ANTHROPIC_API_KEY``, ``COPILOT_ENABLED``) — there is no generic
+``{key, value}`` body endpoint with which a client could overwrite anything
+(``PYTHONPATH``, ``RECALL_API_KEY``, the DB path, etc.). See the risk note in
+REMEDIATION_PLAN T5.1.
+
+**ANTHROPIC_API_KEY is applied immediately, without a restart.** The Claude client in
+``text_polishing._get_client()`` is built lazily from ``os.environ`` on the
+first call and memoized ONLY on success (no key → RuntimeError,
+``_client`` stays ``None`` → the next call tries again). So
+by writing the fresh key to ``os.environ`` right after saving, the next
+polish/enrich call picks it up without restarting the process.
+
+**COPILOT_ENABLED cannot be softly applied.** ``copilot_service`` is created
+ONCE at application startup from ``cfg.COPILOT_ENABLED`` (``app.py`` ~808) —
+there is no runtime path to retroactively create/destroy it. So the toggle here
+honestly returns ``restart_required: true`` and NEVER lies that it took effect
+without a restart (REMEDIATION_PLAN T5.2 risk note).
+
+The key is never logged and never returned back to the client (only
+``configured: bool``) — see ``get_anthropic_key_status``.
+"""
+from __future__ import annotations
+
+import logging
+import os
+import re
+from pathlib import Path
+
+from flask import Blueprint, current_app, jsonify, request
+
+from app.core import env_file
+from app.core.i18n import tr, ui_lang_setting
+from app.services import calendar_ics, connect_links, settings_secrets
+
+
+logger = logging.getLogger(__name__)
+settings_bp = Blueprint('settings_api', __name__)
+
+# sk-ant-api03-... — real keys are much longer, but we do not nail down
+# the exact subformat (it may change); just "looks like an Anthropic key",
+# without spaces/line breaks (so that an injection cannot append
+# an extra line to .env through the value).
+_KEY_RE = re.compile(r'^sk-ant-[A-Za-z0-9_\-]{8,300}$')
+
+
+def _env_path() -> Path:
+    """Path to .env in the project root (app.root_path — where app.py is)."""
+    return Path(current_app.root_path) / '.env'
+
+
+def _set_env_var(name: str, value: str) -> None:
+    """Write ONE specific env variable to .env + os.environ through the locked writer.
+    ``name`` always comes from a hard-pinned call below - NEVER from the request
+    body, so this helper does not turn into a generic "write any env variable" primitive."""
+    env_file.set_env_var(name, value, path=_env_path())
+
+
+def _unset_env_var(name: str) -> None:
+    env_file.unset_env_var(name, path=_env_path())
+
+
+def _is_mcp() -> bool:
+    return request.headers.get('X-Recall-Actor', '').strip().lower() == 'mcp'
+
+
+@settings_bp.after_request
+def _log_mcp_request(response):
+    if _is_mcp():
+        tool = ''.join(ch for ch in request.headers.get('X-Recall-Tool', '')[:64]
+                       if ch.isalnum() or ch in '_-.')
+        logger.info("actor=mcp tool=%s route=%s status=%s", tool, request.endpoint, response.status_code)
+    return response
+
+
+# ---------------------------------------------------------------- T5.1: Anthropic API key
+
+@settings_bp.route('/api/settings/anthropic-key/status', methods=['GET'])
+def anthropic_key_status():
+    """Whether the key is configured. NEVER returns the key itself — only a bool."""
+    from app.services import text_polishing
+    return jsonify({'configured': text_polishing.is_available()})
+
+
+@settings_bp.route('/api/settings/anthropic-key', methods=['POST'])
+def save_anthropic_key():
+    """Save ANTHROPIC_API_KEY to .env + apply immediately (without a restart).
+
+    Body: {"api_key": "sk-ant-..."}. Validation is format only (to weed out
+    obvious garbage / a paste mistake), it does not check validity against the Anthropic
+    API (there is a separate /test for that).
+    """
+    data = request.get_json(silent=True) or {}
+    raw = data.get('api_key')
+    if not isinstance(raw, str):
+        return jsonify({'success': False, 'error': tr('core.settings.api_key_not_string')}), 400
+    try:
+        payload = settings_secrets.save_anthropic_key(raw)
+    except ValueError as e:
+        key = str(e)
+        status = 500 if key == settings_secrets.ERR_ENV_WRITE else 400
+        return jsonify({'success': False, 'error': tr(key)}), status
+    return jsonify({'success': True, **payload})
+
+
+@settings_bp.route('/api/settings/anthropic-key/connect-link', methods=['POST'])
+def anthropic_key_connect_link():
+    """Issue a one-time link to the local page where the key is typed."""
+    link = connect_links.issue('anthropic_key', requested_by='mcp' if _is_mcp() else 'unknown')
+    return jsonify({
+        'success': True,
+        'connect_url': connect_links.url_for('anthropic_key', link['token'], connect_links.port_from_host(request.host)),
+        'expires_in': connect_links.TTL_SECONDS,
+        'already_configured': settings_secrets.anthropic_key_configured(),
+    })
+
+
+@settings_bp.route('/api/settings/anthropic-key', methods=['DELETE'])
+def clear_anthropic_key():
+    """Remove the key (e.g. the user decided not to use Claude features)."""
+    try:
+        _unset_env_var('ANTHROPIC_API_KEY')
+    except Exception as e:
+        logger.error("Failed to remove ANTHROPIC_API_KEY from .env: %s", e)
+        return jsonify({'success': False, 'error': tr('core.settings.env_write_failed')}), 500
+    from app.services import text_polishing
+    text_polishing._client = None
+    return jsonify({'success': True, 'configured': False})
+
+
+@settings_bp.route('/api/settings/anthropic-key/test', methods=['POST'])
+def test_anthropic_key():
+    """A light test call to Claude (Haiku, a short message) —
+    checks the SAVED key (from os.environ), does not accept a key in the body (so as not to
+    shuttle a raw secret back and forth needlessly)."""
+    api_key = os.environ.get('ANTHROPIC_API_KEY')
+    if not api_key:
+        return jsonify({'success': False, 'ok': False, 'error': tr('core.settings.key_not_saved')}), 400
+
+    try:
+        import anthropic
+    except ImportError:
+        return jsonify({'success': False, 'ok': False, 'error': tr('core.settings.anthropic_missing')}), 500
+
+    from app.services import models as _models
+    from app.services.claude_retry import call_with_retry
+
+    try:
+        from app.services import claude_usage
+        client = claude_usage.make_client(api_key=api_key)
+        call_with_retry(
+            lambda: client.messages.create(
+                model=_models.HAIKU_4_5,
+                max_tokens=8,
+                messages=[{'role': 'user', 'content': 'ping'}],
+            ),
+            max_retries=1,
+            what='settings-test-connection',
+        )
+        return jsonify({'success': True, 'ok': True})
+    except anthropic.AuthenticationError:
+        return jsonify({'success': True, 'ok': False, 'error': tr('core.settings.key_invalid')})
+    except anthropic.PermissionDeniedError:
+        return jsonify({'success': True, 'ok': False, 'error': tr('core.settings.key_forbidden')})
+    except Exception as e:
+        # Network/timeout/unexpected — we do not pull the SDK error itself out in raw
+        # form (it may contain parts of the request), only a short message.
+        logger.warning("test_anthropic_key: connection error: %s", e)
+        return jsonify({'success': True, 'ok': False, 'error': tr('core.settings.anthropic_unreachable')})
+
+
+@settings_bp.route('/api/settings/claude-usage', methods=['GET'])
+def claude_usage_summary():
+    """What Recall spent on Claude: today, this month, by feature and model (v65)."""
+    from app.services import claude_usage
+    return jsonify(claude_usage.summary(current_app.config['DATABASE']))
+
+
+@settings_bp.route('/api/settings/storage', methods=['GET'])
+def storage_status():
+    """Disk taken by Recall (last 30-minute pass) + live free space (v66).
+    ``?refresh=1`` measures now (≈10 s) instead of waiting for the next pass."""
+    from app.services import storage_usage
+    db = current_app.config['DATABASE']
+    if request.args.get('refresh') == '1':
+        storage_usage.run_once(db)
+    snap = storage_usage.latest(db)
+    if snap is None:
+        d = storage_usage.disk()
+        return jsonify({'measured_at': None, 'disk_free': d['free'], 'disk_total': d['total'],
+                        'level': storage_usage.level(d['free'], d['total'])})
+    return jsonify(snap)
+
+
+# ---------------------------------------------------------------- T5.2: Co-pilot toggle
+
+@settings_bp.route('/api/settings/copilot/toggle', methods=['POST'])
+def toggle_copilot():
+    """Write COPILOT_ENABLED to .env. Does NOT change the current runtime —
+    ``copilot_service`` has already been created (or not) at process start and cannot
+    be retroactively recreated; the response honestly says restart_required.
+    """
+    data = request.get_json(silent=True) or {}
+    enabled = data.get('enabled')
+    if not isinstance(enabled, bool):
+        return jsonify({'success': False, 'error': tr('core.settings.enabled_not_bool')}), 400
+
+    try:
+        _set_env_var('COPILOT_ENABLED', '1' if enabled else '0')
+    except Exception as e:
+        logger.error("Failed to write COPILOT_ENABLED to .env: %s", e)
+        return jsonify({'success': False, 'error': tr('core.settings.env_write_failed')}), 500
+
+    from app import state
+    live_now = state.copilot_service is not None
+    return jsonify({
+        'success': True,
+        'requested_enabled': enabled,
+        'live_enabled': live_now,
+        'restart_required': live_now != enabled,
+    })
+
+
+# ---------------------------------------------------------------- UI language
+
+@settings_bp.route('/api/settings/ui-lang', methods=['GET'])
+def get_ui_lang():
+    return jsonify({'success': True, 'value': ui_lang_setting()})
+
+
+@settings_bp.route('/api/settings/ui-lang', methods=['POST'])
+def set_ui_lang():
+    """Write RECALL_UI_LANG (auto|uk|en) to .env; takes effect immediately (read from environ on every request)."""
+    data = request.get_json(silent=True) or {}
+    value = data.get('value')
+    if value not in ('auto', 'uk', 'en'):
+        return jsonify({'success': False, 'error': tr('core.settings.ui_lang_invalid')}), 400
+    try:
+        _set_env_var('RECALL_UI_LANG', value)
+    except Exception as e:
+        logger.error("Failed to write RECALL_UI_LANG to .env: %s", e)
+        return jsonify({'success': False, 'error': tr('core.settings.env_write_failed')}), 500
+    return jsonify({'success': True, 'value': value})
+
+
+# ------------------------------------------------------------------ calendars (k6-calendar-ics)
+
+def _calendar_err(code: str, key: str, status: int):
+    return jsonify({'success': False, 'error': tr(key), 'error_code': code}), status
+
+
+@settings_bp.route('/api/settings/calendars', methods=['GET'])
+def list_calendars():
+    """Connected ICS sources: label, host, last sync and counters. Never the address."""
+    sources = calendar_ics.list_sources(current_app.config['DATABASE'])
+    return jsonify({'success': True, 'sources': sources,
+                    'sync_running': 'calendar_poller' in current_app.extensions,
+                    'mac_available': calendar_ics.mac_available()})
+
+
+@settings_bp.route('/api/settings/calendars/connect-link', methods=['POST'])
+def calendar_connect_link():
+    """Issue a one-time link to the local page where the secret ICS address is typed."""
+    data = request.get_json(silent=True) or {}
+    label = calendar_ics.normalize_label(data.get('label') if isinstance(data.get('label'), str) else '')
+    if not label:
+        return _calendar_err('BAD_REQUEST', 'settings.calendar.err.label', 400)
+    link = connect_links.issue('calendar', subject=label, requested_by='mcp' if _is_mcp() else 'unknown')
+    return jsonify({
+        'success': True,
+        'connect_url': connect_links.url_for('calendar', link['token'], connect_links.port_from_host(request.host)),
+        'expires_in': connect_links.TTL_SECONDS,
+        'already_configured': calendar_ics.has_source(current_app.config['DATABASE'], label),
+    })
+
+
+@settings_bp.route('/api/settings/calendars/mac', methods=['POST'])
+def connect_mac_calendar():
+    """macOS: add every calendar of macOS Calendar (Internet Accounts) as one read-only source.
+    The first call raises the system «Recall wants access to Calendars» prompt."""
+    if not calendar_ics.mac_available():
+        return _calendar_err('NOT_AVAILABLE', 'settings.calendar.err.macUnavailable', 400)
+    try:
+        res = calendar_ics.connect_mac_source(current_app.config['DATABASE'])
+    except calendar_ics.CalendarError as exc:
+        return _calendar_err(exc.code, 'settings.calendar.err.macFailed', 400)
+    return jsonify({'success': True, **res})
+
+
+@settings_bp.route('/api/settings/calendars/<int:source_id>/sync', methods=['POST'])
+def sync_calendar(source_id: int):
+    """Queue a sync of one source on the poller."""
+    if calendar_ics.get_source(current_app.config['DATABASE'], source_id) is None:
+        return _calendar_err('NOT_FOUND', 'settings.calendar.err.notFound', 404)
+    poller = current_app.extensions.get('calendar_poller')
+    if poller is None:
+        return _calendar_err('CALENDAR_POLLER_OFF', 'settings.calendar.err.pollerOff', 503)
+    poller.trigger(source_id)
+    return jsonify({'success': True, 'queued': True}), 202
+
+
+@settings_bp.route('/api/settings/calendars/<int:source_id>', methods=['DELETE'])
+def disconnect_calendar(source_id: int):
+    """Disconnect a source: its keyring entry, its events and recording bindings go (D route)."""
+    if not calendar_ics.disconnect_source(current_app.config['DATABASE'], source_id):
+        return _calendar_err('NOT_FOUND', 'settings.calendar.err.notFound', 404)
+    return jsonify({'success': True, 'disconnected': source_id})

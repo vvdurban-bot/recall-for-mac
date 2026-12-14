@@ -1,0 +1,13 @@
+# Recall on macOS (Apple Silicon) — installed AFTER requirements.txt:
+#   .venv/bin/python -m pip install -r requirements.txt
+#   .venv/bin/python -m pip install -r macos/requirements-mac.txt   (second: it overrides the faster-whisper pin)
+#
+# Transcription on the Apple GPU (MLX); chosen automatically on a Mac (whisper_manager_new.py).
+mlx-whisper==0.4.3
+# Microphone capture (CoreAudio) for recordings and «Create a task by voice».
+sounddevice==0.5.6
+# pyannote 3.3.2 imports matplotlib.
+matplotlib
+# requirements.txt pins faster-whisper 1.1.1 for Windows + CUDA crashes. On a Mac it only reads the
+# model catalog, decodes audio and runs the VAD, and 1.2.1 is tested here (Silero VAD v6).
+faster-whisper==1.2.1

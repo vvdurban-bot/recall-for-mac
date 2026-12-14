@@ -1,0 +1,272 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+*.egg
+*.egg-info/
+dist/
+build/
+.Python
+.env
+.venv/
+env/
+venv/
+ENV/
+env.bak/
+venv.bak/
+
+# Virtual Environment
+Scripts/
+Lib/
+Include/
+pyvenv.cfg
+# Exception: проектные скрипты у /scripts/ (не плутати з .venv/Scripts/)
+!/scripts/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.project
+.pydevproject
+.settings/
+
+# OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+Thumbs.db
+desktop.ini
+nul
+
+# Project specific
+uploads/
+youtube_downloads/
+transcripts/
+models/
+db_backups/
+logs/
+downloads/
+recordings/
+documents/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.log
+*.log.*
+# cookies.txt: сам файл видалено як мертвий артефакт (pytubefix не читає cookies
+# взагалі). Правило лишаємо — щоб випадково створений файл з реальними токенами
+# Google не потрапив у публічний репозиторій.
+cookies.txt
+.tmp_test_sse/
+.tmp_screens/
+.claude/scheduled_tasks.lock
+
+# Phase 17: Telegram — сесія = ПОВНИЙ доступ до акаунта, медіа = особисті дані.
+# НІКОЛИ не комітити.
+*.session
+*.session-journal
+telegram_media/
+telegram_control.token
+telegram_qr.png
+# Стан догонки (коли який чат востаннє догоняли) і недоставлене в ingest —
+# робочі артефакти конкретної машини, у репозиторії їм робити нічого.
+telegram_catchup.json
+telegram_backfill_queue.json*
+telegram_deadletter.jsonl
+
+# Temporary files
+*.tmp
+*.temp
+*.bak
+*.cache
+tmp/
+temp/
+
+# Audio/Video files (user data)
+*.mp3
+*.mp4
+*.wav
+*.m4a
+*.webm
+*.ogg
+*.flac
+*.mpeg
+*.mpga
+
+# Whisper model cache
+.cache/
+~/.cache/whisper/
+
+# Python cache
+pip-log.txt
+pip-delete-this-directory.txt
+
+# Testing
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+.nox/
+coverage.xml
+*.cover
+.hypothesis/
+
+# Documentation builds
+docs/_build/
+site/
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# pyenv
+.python-version
+
+# Environments
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
+# Security
+*.pem
+*.key
+*.crt
+*.p12
+secrets/
+tests/screenshots/
+
+# Model update-check state (local, per-machine)
+model_update_state.json
+
+# evals: локальний golden-set і результати прогонів (реальні дані архіву — не комітити)
+evals/*_rerank.json
+
+# eval-gate: JSONL golden-set із реальних запитів/задач, базові лінії, знімки БД
+evals/*.local.jsonl
+evals/snapshots/
+
+# eval-gate: --json-out гейта (реальні питання/transcription_id архіву) — конвенція
+# приватності *.local.* у назві, яку сам gate.py вимагає (exit 2 без неї)
+evals/*.local.json
+evals/*.local.md
+evals/*.local.txt
+
+# Робочі документи з конкретикою особистого архіву (гриль-брифи, плани треків):
+# імена людей, назви проєктів, цифри використання. Лишаються локально.
+docs/grill/
+docs/plans/
+
+# Локальна карта чат→напрямок (назви чатів і людей — не в публічний репозиторій)
+data/*.local.json
+
+# Результати прогонів eval (реальні питання і назви джерел архіву)
+evals/after_*.json
+evals/before_*.json
+
+# Одноразові вивантаження з архіву (цитати з реальних дзвінків) — не комітити
+_plans.txt
+
+# Дампи стану сесій Claude Code (містять уривки робочого контексту)
+.claude/handoff/
+
+# --- VULYK runtime artifacts (added by install.sh; safe to reorder or annotate) ---
+# Per-machine or derived. Committing any of them creates a second account of
+# something the repository already holds, which is the failure mode the framework
+# spends most of its checks preventing.
+.claude/.vulyk-update-cache
+.claude/settings.json.vulyk-bak
+.claude/state.json
+.claude/settings.local.json
+CLAUDE.local.md
+memory/snapshots/
+memory/map/.stale
+
+# --- VULYK runtime artifacts (added by install.sh; safe to reorder or annotate) ---
+# Per-machine or derived. Committing any of them creates a second account of
+# something the repository already holds, which is the failure mode the framework
+# spends most of its checks preventing.
+.vulyk/
+docs/specs/*/PAUSE
+
+# --- VULYK runtime artifacts (added by install.sh; safe to reorder or annotate) ---
+# Per-machine or derived. Committing any of them creates a second account of
+# something the repository already holds, which is the failure mode the framework
+# spends most of its checks preventing.
+docs/specs/*/DRIVER
+
+# --- VULYK runtime artifacts (added by install.sh; safe to reorder or annotate) ---
+# Per-machine or derived. Committing any of them creates a second account of
+# something the repository already holds, which is the failure mode the framework
+# spends most of its checks preventing.
+.claude/worktrees/
+.claude/state/
+
+# стоп-лист приватного (spec mcp-visual-privacy) — реальні імена, не в git
+private.txt
+
+# >>> litopys - private session data, kept out of git by the litopys plugin >>>
+# rewritten every session; to commit the chronicle set LITOPYS_TRACK_CHRONICLE=1
+.litopys/
+docs/chronicle/*
+!docs/chronicle/golden-questions.md
+# <<< litopys <<<
+
+# --- VULYK runtime artifacts (added by install.sh; safe to reorder or annotate) ---
+# Per-machine or derived. Committing any of them creates a second account of
+# something the repository already holds, which is the failure mode the framework
+# spends most of its checks preventing.
+*.vulyk-new
+.crossgrill/
+
+# macOS build output
+macos/build/
+macos/build.noindex/
+macos/bin/
+
+# macOS document import state (personal file paths)
+macos/import_docs.done.tsv
+macos/import_docs.seen.tsv
+macos/import_docs.seen.tsv.tmp
+
+# one-time pilot marker (macos/tg_tasks_pilot.sh)
+macos/.tg_tasks_pilot.done
+# words that must never leave this Mac (macos/share_export.sh)
+macos/.share_private_words
+
+# --- Recall for Mac: personal data and secrets never go to git ---
+.env
+.env.*
+!.env.example
+*.session
+*.session-journal
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+recordings/
+transcripts/
+telegram_media/
+uploads/
+db_backups/
+*.wav
+*.mp3
+*.m4a
+*.ogg
+*.opus
+*.flac
+*.aac
+*.webm
+*.mp4
+*.mov
+token.json
+client_secret*.json
+credentials.json
+*.bundle

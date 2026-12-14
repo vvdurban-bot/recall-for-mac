@@ -1,0 +1,13 @@
+# Shell/Python/hooks мусять чекаутитись із LF: CRLF-шебанг ламає bash на
+# Git Bash/macOS/Linux (кросплатформність) — правило принесене з Vulyk 21.08.2026.
+*.sh text eol=lf
+*.py text eol=lf
+scripts/git-hooks/* text eol=lf
+.claude/hooks/* text eol=lf
+
+# --- VULYK: the Workflow driver must check out with LF (added by install.sh) ---
+.claude/workflows/*.js text eol=lf
+
+# --- VULYK: hooks, the Workflow driver and the manifest must check out with LF (added by install.sh) ---
+.claude/hooks/*.py text eol=lf
+.claude/vulyk-manifest text eol=lf
